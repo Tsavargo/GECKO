@@ -1,4 +1,4 @@
-.PHONY: optimize generate deploy destroy
+.PHONY: optimize generate package deploy destroy
 
 # day: -m 2400 -l 3600 -d 80
 # night: -m 3200 -l 3840 -d 80
@@ -33,6 +33,11 @@ endif
 # Generator: output/partition.json and the atomic function sources -> output/source
 generate: optimize
 	$(PYTHON) source/generator/generator.py --partition output/partition.json $(if $(filter %.zip,$(INPUT)),--zip,--input) $(INPUT) --output output
+
+# Packages: output/source/composite-function-N -> output/package/composite-function-N.zip, like OpenTofu would build them
+package: generate
+	rm -f output/package/*.zip
+	for dir in output/source/*/; do (cd $$dir && zip -qr -X ../../package/$$(basename $$dir).zip . -x '*__pycache__*'); done
 
 deploy: generate
 	tofu -chdir=opentofu init
