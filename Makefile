@@ -1,13 +1,38 @@
-.PHONY: generate deploy destroy
+.PHONY: optimize generate deploy destroy
 
-# Application directory or zip archive
+# day: -m 2400 -l 3600 -d 80
+# night: -m 3200 -l 3840 -d 80
+
+# Application directory or zip archive (with graph.graphml)
 INPUT ?= application
 
 # Scheduler of the composite functions (persistent, oneshot or forkjoin)
 SCHEDULER ?= persistent
 
-generate:
-	python3 source/generator/generator.py $(if $(filter %.zip,$(INPUT)),--zip,--input) $(INPUT) --output output
+# Memory bound of the SLAMBUC grouping (MB); each composite function is deployed with the total memory of its functions
+MEMORY ?= 512
+
+# Latency limit of the critical path for the SLAMBUC grouping (ms or inf), needs a critical leaf in graph.graphml
+LATENCY ?= inf
+
+# Invocation delay between composite functions for the SLAMBUC grouping (ms), measured as described in README.md
+DELAY ?= 1
+
+PYTHON ?= .venv/bin/python
+
+# Optimizer: the call graph and the QoS parameters -> output/partition.json
+optimize:
+	mkdir -p output
+ifeq ($(suffix $(INPUT)),.zip)
+	unzip -p $(INPUT) graph.graphml > output/graph.graphml 2>/dev/null || unzip -p $(INPUT) '*/graph.graphml' > output/graph.graphml
+	$(PYTHON) source/optimizer/optimizer.py --graph output/graph.graphml --output output/partition.json --memory $(MEMORY) --latency $(LATENCY) --delay $(DELAY)
+else
+	$(PYTHON) source/optimizer/optimizer.py --graph $(INPUT)/graph.graphml --output output/partition.json --memory $(MEMORY) --latency $(LATENCY) --delay $(DELAY)
+endif
+
+# Generator: output/partition.json and the atomic function sources -> output/source
+generate: optimize
+	$(PYTHON) source/generator/generator.py --partition output/partition.json $(if $(filter %.zip,$(INPUT)),--zip,--input) $(INPUT) --output output
 
 deploy: generate
 	tofu -chdir=opentofu init

@@ -17,12 +17,12 @@ resource "aws_lambda_function" "composite" {
   filename         = data.archive_file.composite[each.key].output_path
   source_code_hash = data.archive_file.composite[each.key].output_base64sha256
   timeout          = 30
-  memory_size      = 512
+  memory_size      = local.memory_sizes[each.key]
 
   environment {
     variables = {
-      OUTPUT_QUEUE_URL = local.next_composite[each.key] == null ? "" : aws_sqs_queue.composite[local.next_composite[each.key]].url
-      SCHEDULER        = var.scheduler
+      QUEUE_URLS = jsonencode({ for name, queue in aws_sqs_queue.composite : name => queue.url })
+      SCHEDULER  = var.scheduler
     }
   }
 }

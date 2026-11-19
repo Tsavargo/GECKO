@@ -17,3 +17,7 @@ class PriorityQueue[Type]:
         for queue in self.priorityQueues:
             if queue: return queue.popleft()
         return None
+
+    def clear(self) -> None:
+        for queue in self.priorityQueues:
+            queue.clear()

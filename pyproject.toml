@@ -1,0 +1,9 @@
+[project]
+name = "gecko"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["slambuc~=0.6.1", "networkx~=3.6"]
+
+[tool.pytest.ini_options]
+pythonpath = ["source"]
+testpaths = ["tests"]

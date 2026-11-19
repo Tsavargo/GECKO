@@ -9,87 +9,127 @@ from pathlib import Path
 
 SOURCE_DIR: Path = Path(__file__).resolve().parent.parent
 PACKAGES: tuple[str, ...] = ("scheduler", "awsutil")
-LAMBDA_HANDLER_FILE: Path = Path(__file__).parent.joinpath("lambdahandler.py")
+LAMBDA_HANDLER_FILE: Path = SOURCE_DIR.joinpath("runtime", "lambda_function.py")
+PARTITION_FILE: str = "partition.json"
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
-def loadGroups(inputDir: Path) -> dict:
-    groups = json.loads(inputDir.joinpath("groups.json").read_text(encoding="utf-8"))
-    if not groups.get("groups"):
-        raise ValueError("groups.json: 'groups' must be a non-empty list")
-    for group in groups["groups"]:
-        if not group.get("functions"):
-            raise ValueError(f"groups.json: group {group.get('name')!r} has no functions")
-        for function in group["functions"]:
-            for key in ("name", "input", "priority"):
-                if key not in function:
-                    raise ValueError(f"groups.json: missing {key!r} in {function} of group {group.get('name')!r}")
-            if not inputDir.joinpath(function["name"]).is_dir():
-                raise ValueError(f"groups.json: no source directory for {function['name']!r}")
-    return groups
+def compositeName(index: int) -> str:
+    """Creates composite function name from the index"""
+    return f"composite-function-{index + 1}"
 
 
-def generateComposite(group: dict, inputDir: Path, compositeDir: Path) -> None:
-    for function in group["functions"]:
-        shutil.copytree(inputDir.joinpath(function["name"]), compositeDir.joinpath(function["name"]), ignore=IGNORED)
+def routingTable(partition: list[dict], name: str) -> dict[str, list[str]]:
+    """Lists the input keys of every other composite function"""
+    return {
+        compositeName(index): [function["input"] for function in composite["functions"]]
+        for index, composite in enumerate(partition) if compositeName(index) != name
+    }
+
+
+def generateComposite(composite: dict, partition: list[dict], name: str, inputDir: Path, compositeDir: Path) -> None:
+    """Assembles the deployable source code of the composite function"""
+
+    # Copies the source codes of the atomic functions to the output directory
+    for function in composite["functions"]:
+        functionName: str = function["name"]
+        source: Path = inputDir.joinpath(functionName)
+        destination: Path = compositeDir.joinpath(functionName)
+        shutil.copytree(source, destination, ignore=IGNORED)
+    # Copies the source codes of the GECKO packages to the output directory
     for package in PACKAGES:
-        shutil.copytree(SOURCE_DIR.joinpath(package), compositeDir.joinpath(package), ignore=IGNORED)
+        source: Path = SOURCE_DIR.joinpath(package)
+        destination: Path = compositeDir.joinpath(package)
+        shutil.copytree(source, destination, ignore=IGNORED)
 
-    config = {"functions": group["functions"]}
+    # Builds and writes the JSON containing the configuration of the composite to the output directory
+    config = {"composite": name, "functions": composite["functions"], "routing": routingTable(partition, name)}
     compositeDir.joinpath("config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
+    # Copies the Lambda's entry point to the output directory
     shutil.copyfile(LAMBDA_HANDLER_FILE, compositeDir.joinpath("lambda_function.py"))
 
 
-def generateFromDirectory(inputDir: Path, outputDir: Path) -> None:
-    groups = loadGroups(inputDir)
+def loadPartition(partitionFile: Path) -> list[dict]:
+    """Reads the partition file written by the optimizer"""
+    return json.loads(partitionFile.read_text(encoding="utf-8"))
 
-    shutil.rmtree(outputDir, ignore_errors=True)
+
+def functionNames(partition: list[dict]) -> list[str]:
+    """Lists the names of every atomic function in the partition"""
+    return [function["name"] for composite in partition for function in composite["functions"]]
+
+
+def generateFromDirectory(inputDir: Path, partitionFile: Path, outputDir: Path) -> None:
+    """Generates the deployable composite function source codes from the given input directory and partition"""
+
+    partition = loadPartition(partitionFile)
+    for name in functionNames(partition):
+        if not inputDir.joinpath(name).is_dir():
+            raise ValueError(f"{inputDir}: no source directory for {name!r}")
+
+    # Removes only the generated directories, the rest of the output directory is left alone
+    shutil.rmtree(outputDir.joinpath("source"), ignore_errors=True)
+    shutil.rmtree(outputDir.joinpath("package"), ignore_errors=True)
     outputDir.joinpath("source").mkdir(parents=True)
     outputDir.joinpath("package").mkdir()  # opentofu zips
+    outputDir.joinpath(PARTITION_FILE).write_text(json.dumps(partition, indent=2) + "\n", encoding="utf-8")
 
-    for index, group in enumerate(groups["groups"]):
-        compositeDir = outputDir.joinpath("source", f"composite-function-{index + 1}")
+    for index, composite in enumerate(partition):
+        compositeDir = outputDir.joinpath("source", compositeName(index))
         compositeDir.mkdir()
-        generateComposite(group, inputDir, compositeDir)
-        print(f"Generated '{compositeDir.name}' with {len(group['functions'])} atomic function(s)")
+        generateComposite(composite, partition, compositeDir.name, inputDir, compositeDir)
+        print(f"Generated '{compositeDir.name}' with {len(composite['functions'])} atomic function(s)")
 
 
-def findApplicationRoot(archive: zipfile.ZipFile) -> str:
-    names = archive.namelist()
-    if "groups.json" in names:
-        return ""
-    directory = names[0].split("/", 1)[0] if names else ""
-    if f"{directory}/groups.json" in names:
-        return directory
-    raise ValueError(f"{archive.filename or 'zip archive'}: groups.json must be at the root of the archive or one directory deep")
+def findApplicationRoot(archive: zipfile.ZipFile, names: list[str]) -> str:
+    """Finds the root of the application: the directory of the archive (at the root or one directory deep) that holds every atomic function"""
+    entries = archive.namelist()
+    candidates = [""] + sorted({entry.split("/", 1)[0] for entry in entries if "/" in entry})
+    for candidate in candidates:
+        prefix = f"{candidate}/" if candidate else ""
+        if all(any(entry.startswith(f"{prefix}{name}/") for entry in entries) for name in names):
+            return candidate
+    raise ValueError(f"{archive.filename or 'zip archive'}: the atomic function directories must be at the root of the archive or one directory deep")
 
 
-def generateFromZip(zipPath: Path, outputDir: Path) -> None:
+def generateFromZip(zipPath: Path, partitionFile: Path, outputDir: Path) -> None:
+    """Generates the deployable composite function source codes from ZIP and partition"""
+
+    names = functionNames(loadPartition(partitionFile))
+    # Extracts the files from the ZIP of the given application
     with zipfile.ZipFile(zipPath) as archive:
-        root = findApplicationRoot(archive)
+        root = findApplicationRoot(archive, names)
         with tempfile.TemporaryDirectory(prefix="gecko-") as extractDir:
             archive.extractall(extractDir)
-            generateFromDirectory(Path(extractDir).joinpath(root), outputDir)
+            # Gives the path of the extracted application directory to 'generateFromDirectory'
+            generateFromDirectory(Path(extractDir).joinpath(root), partitionFile, outputDir)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="generator",
-        description="The Generator assembles the composite functions from the provided source codes and the groups.json file"
+        description="The Generator assembles the composite functions from the partition of the Optimizer and the source codes of the atomic functions"
+    )
+    parser.add_argument(
+        "-p",
+        "--partition",
+        type=Path,
+        required=True,
+        help="Path of the partition file written by the optimizer"
     )
     inputGroup = parser.add_mutually_exclusive_group(required=True)
     inputGroup.add_argument(
         "-i",
         "--input",
         type=Path,
-        help="Path of the application directory that contains the source code of the functions and the JSON file"
+        help="Path of the application directory that contains the source code of the atomic functions"
     )
     inputGroup.add_argument(
         "-z",
         "--zip",
         type=Path,
-        help="Path of a zip archive with the same content as the application directory (groups.json at its root or one directory deep)"
+        help="Path of a zip archive with the same content as the application directory (at its root or one directory deep)"
     )
     parser.add_argument(
         "-o",
@@ -102,9 +142,9 @@ def main() -> None:
 
     try:
         if args.zip is not None:
-            generateFromZip(args.zip, args.output)
+            generateFromZip(args.zip, args.partition, args.output)
         else:
-            generateFromDirectory(args.input, args.output)
+            generateFromDirectory(args.input, args.partition, args.output)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         print(f"\n{error}\n", file=sys.stderr)
         sys.exit(1)

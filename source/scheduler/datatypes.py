@@ -1,10 +1,9 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-if TYPE_CHECKING:
-    from .proxy import Proxy
 
+type Register = Callable[[str, Any], None]
 
 @dataclass
 class OutputMessage:
@@ -13,10 +12,12 @@ class OutputMessage:
 
 @dataclass
 class ErrorMessage:
+    function: str
     error: str
 
 @dataclass
 class TimeMessage:
+    function: str
     start: float
     end: float
 
@@ -25,7 +26,8 @@ type Message = OutputMessage | ErrorMessage | TimeMessage
 @dataclass
 class Task[Type]:
     data: Type
-    handler: Callable[[Type, Proxy], None]
+    handler: Callable[[Type, Register], None]
+    function: str
 
 @dataclass
 class Batch:
@@ -35,5 +37,5 @@ class Batch:
 @dataclass
 class Function:
     name: str
-    handler: Callable[[Any, Proxy], None]
+    handler: Callable[[Any, Register], None]
     priority: int

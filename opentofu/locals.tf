@@ -1,12 +1,14 @@
 locals {
-  source_dir  = "${path.module}/../output/source"
-  package_dir = "${path.module}/../output/package"
+  source_dir     = "${path.module}/../output/source"
+  package_dir    = "${path.module}/../output/package"
+  partition_file = "${path.module}/../output/partition.json"
 
-  composite_count = length(fileset(local.source_dir, "*/config.json"))
-  composites      = [for i in range(local.composite_count) : "composite-function-${i + 1}"]
+  # The partition written by the optimizer: the name, memory and functions of every composite.
+  # Without the file there are no composites, so 'tofu destroy' also works after the output is gone
+  partition = fileexists(local.partition_file) ? jsondecode(file(local.partition_file)) : []
 
-  next_composite = {
-    for i, name in local.composites :
-    name => i + 1 < local.composite_count ? local.composites[i + 1] : null
-  }
+  composites = [for composite in local.partition : composite.name]
+
+  # Each composite is deployed with the total memory of its functions, as computed by the optimizer
+  memory_sizes = { for composite in local.partition : composite.name => composite.memory }
 }
