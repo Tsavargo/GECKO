@@ -42,6 +42,7 @@ class PersistentScheduler(Scheduler):
         connection, process = self.idle.pop() if self.idle else self.spawn()
         connection.send(task)
         self.busy[connection] = process
+        self.running[connection] = task.function
 
     def release(self, connection: Connection) -> None:
         """The task is done, the worker is idle again and can get the next task"""

@@ -64,10 +64,12 @@ class Scheduler(ABC):
         self.context = multiprocessing.get_context("fork")
         # The workers that run a task right now, by the connection the scheduler reads them on
         self.busy: dict[Connection, multiprocessing.Process] = {}
+        # The function whose task each busy worker runs right now, so a worker that dies can be named in the log
+        self.running: dict[Connection, str] = {}
 
     @abstractmethod
     def dispatch(self, task: Task) -> None:
-        """Start the task on a worker and register its connection in self.busy"""
+        """Start the task on a worker and register its connection in self.busy and its function in self.running"""
 
     @abstractmethod
     def release(self, connection: Connection) -> None:
@@ -106,7 +108,8 @@ class Scheduler(ABC):
 
     def reap(self, connection: Connection) -> None:
         """Called when a worker closed its connection. Here it means that the worker died in the middle of a task"""
-        self.log(logging.WARNING, "WORKER_DIED", exitCode=self.retire(connection).exitcode)
+        function = self.running.pop(connection, None)
+        self.log(logging.WARNING, "WORKER_DIED", function=function, exitCode=self.retire(connection).exitcode)
 
     def shutdown(self) -> None:
         """Cleans up at the end of a run: kills the workers that still run and drops the waiting tasks"""
@@ -115,6 +118,7 @@ class Scheduler(ABC):
             connection.close()
             process.join()
         self.busy.clear()
+        self.running.clear()
         self.queue.clear()
 
     def collect(self) -> None:
@@ -129,6 +133,7 @@ class Scheduler(ABC):
             self.handle(message)
             # The running time is the last message of a task, so the worker has finished
             if isinstance(message, TimeMessage):
+                self.running.pop(connection, None)
                 self.release(connection)
 
     def drain(self) -> None:

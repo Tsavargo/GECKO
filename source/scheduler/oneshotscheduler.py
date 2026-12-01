@@ -24,6 +24,7 @@ class OneShotScheduler(Scheduler):
         # The scheduler does not write, and the pipe only closes when nobody holds the writing end
         writer.close()
         self.busy[reader] = process
+        self.running[reader] = task.function
 
     def release(self, connection: Connection) -> None:
         """The task is done. The worker stays busy until its process exits, so only remembers that it finished"""
