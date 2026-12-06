@@ -12,6 +12,9 @@ SCHEDULER ?= persistent
 # Memory bound of the SLAMBUC grouping (MB); each composite function is deployed with the total memory of its functions
 MEMORY ?= 512
 
+# Smallest deployed memory of a composite function (MB): 1769 MB is one full vCPU in Lambda, 128 keeps the total memory
+MIN_MEMORY ?= 1769
+
 # Latency limit of the critical path for the SLAMBUC grouping (ms or inf), needs a critical leaf in graph.graphml
 LATENCY ?= inf
 
@@ -41,7 +44,7 @@ package: generate
 
 deploy: generate
 	tofu -chdir=opentofu init
-	tofu -chdir=opentofu apply -var scheduler=$(SCHEDULER)
+	tofu -chdir=opentofu apply -var scheduler=$(SCHEDULER) -var min_memory=$(MIN_MEMORY)
 
 destroy:
 	tofu -chdir=opentofu init

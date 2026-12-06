@@ -330,7 +330,8 @@ def toComposite(graph: nx.DiGraph, block: Block, position: int, criticalFunction
         functions.append(FunctionEntry(name=function, input=graph.nodes[function].get(INPUT), priority=priority))
         totalMemory += graph.nodes[function].get(NODE_MEMORY)
 
-    # The composite function is deployed with the total memory of its functions, at least the Lambda minimum
+    # The memory demand of the composite function: the total memory of its functions, at least the Lambda minimum.
+    # The deployer raises it to one full vCPU (opentofu: min_memory) if it is less
     memory = max(LAMBDA_MIN_MEMORY, totalMemory)
     return Composite(name=f"composite-function-{position + 1}", memory=memory, functions=functions)
 

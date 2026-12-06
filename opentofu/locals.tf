@@ -9,6 +9,7 @@ locals {
 
   composites = [for composite in local.partition : composite.name]
 
-  # Each composite is deployed with the total memory of its functions, as computed by the optimizer
-  memory_sizes = { for composite in local.partition : composite.name => composite.memory }
+  # Each composite is deployed with the total memory of its functions, as computed by the optimizer, but at least
+  # min_memory: below 1769 MB Lambda gives only a proportional share of one vCPU, which slows down CPU-bound functions
+  memory_sizes = { for composite in local.partition : composite.name => max(composite.memory, var.min_memory) }
 }
