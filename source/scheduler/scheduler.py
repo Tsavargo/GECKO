@@ -123,7 +123,7 @@ class Scheduler(ABC):
 
     def collect(self) -> None:
         """Waits until at least one busy worker has something to say and reads one message from each of them"""
-        for connection in wait(list[Connection](self.busy)):
+        for connection in wait(self.busy.keys()):
             try:
                 message = connection.recv()
             except EOFError:
