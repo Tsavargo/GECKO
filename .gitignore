@@ -1,5 +1,6 @@
 # Python
 .venv
+__pycache__/
 
 # Output Files
 output
@@ -16,3 +17,13 @@ tfplan
 
 # Editor
 .idea
+
+reference-papers
+tests
+fejezet*
+dolgozat-vazlat.md
+keretrendszer-vazlat.md
+partition.json
+example-application/*/
+.stfolder
+.stversions

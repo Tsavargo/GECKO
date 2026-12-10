@@ -1,7 +1,8 @@
 .PHONY: optimize generate package deploy destroy
 
-# day: -m 2400 -l 3600 -d 80
-# night: -m 3200 -l 3840 -d 80
+# Example applications:
+# make deploy INPUT=example-application/iot-sensors.zip MEMORY=1769 LATENCY=600 DELAY=20
+# make deploy INPUT=example-application/parking-lot.zip MEMORY=2400 LATENCY=3600 DELAY=20
 
 # Application directory or zip archive (with graph.graphml)
 INPUT ?= application
